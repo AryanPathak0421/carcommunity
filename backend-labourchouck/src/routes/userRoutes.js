@@ -112,10 +112,11 @@ router.post(
     body('docs').optional().isObject().withMessage('docs must be an object'),
     body('onboarding').optional().isObject().withMessage('onboarding must be an object'),
     body('videoUrl')
+      .optional({ values: 'falsy' })
       .isString()
       .trim()
       .isURL({ protocols: ['https'], require_protocol: true })
-      .withMessage('KYC video URL is required'),
+      .withMessage('Invalid KYC video URL'),
     body('videoMeta').optional().isObject().withMessage('videoMeta must be an object'),
   ],
   validateRequest,
