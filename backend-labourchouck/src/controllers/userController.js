@@ -365,9 +365,7 @@ export const submitLabourKycDocuments = asyncHandler(async (req, res) => {
     }
     details.ownVehicleRegNo = reg
   }
-  if (details.ownVehicleType && details.ownVehicleType !== 'none' && !details.ownVehicleRegNo) {
-    return kycError(res, 'Enter your vehicle registration number', 'INVALID_VEHICLE_REG')
-  }
+  // Vehicle registration number is optional even when a travel vehicle is selected.
 
   // --- video (optional) ---
   let videoUrl = null
