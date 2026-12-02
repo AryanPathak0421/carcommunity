@@ -228,12 +228,10 @@ export const getProfile = asyncHandler(async (req, res) => {
 })
 
 const KYC_DOC_FIELDS = ['aadhaarFrontUrl', 'aadhaarBackUrl', 'panImageUrl', 'dlFrontUrl', 'dlBackUrl', 'selfieUrl']
+// Only the Aadhaar card is mandatory; PAN, driving licence, selfie and video are optional.
 const KYC_DOC_REQUIRED = [
   ['aadhaarFrontUrl', 'Aadhaar front photo'],
   ['aadhaarBackUrl', 'Aadhaar back photo'],
-  ['panImageUrl', 'PAN card photo'],
-  ['dlFrontUrl', 'Driving licence photo'],
-  ['selfieUrl', 'Selfie'],
 ]
 
 /** KYC photos and video must come from our own Cloudinary account (the admin opens these links). */
@@ -337,13 +335,13 @@ export const submitLabourKycDocuments = asyncHandler(async (req, res) => {
   ]) {
     if (w[key] != null) details[key] = String(w[key]).trim().slice(0, max)
   }
-  if (w.servicePincode != null) {
+  if (w.servicePincode) {
     if (!isValidPincode(String(w.servicePincode).trim())) {
       return kycError(res, 'Enter a valid 6-digit pincode', 'INVALID_PINCODE')
     }
     details.servicePincode = String(w.servicePincode).trim()
   }
-  if (w.emergencyContactPhone != null) {
+  if (w.emergencyContactPhone) {
     const phone = String(w.emergencyContactPhone).replace(/\D/g, '').slice(-10)
     if (!/^[6-9]\d{9}$/.test(phone)) {
       return kycError(res, 'Enter a valid 10-digit emergency contact number', 'INVALID_EMERGENCY_PHONE')
@@ -371,27 +369,18 @@ export const submitLabourKycDocuments = asyncHandler(async (req, res) => {
     return kycError(res, 'Enter your vehicle registration number', 'INVALID_VEHICLE_REG')
   }
 
-  // --- video ---
-  const videoUrl = normalizeKycMediaUrl(body.videoUrl)
-  if (!videoUrl) return kycError(res, 'Record and upload a KYC video before submitting', 'INVALID_KYC_VIDEO')
+  // --- video (optional) ---
+  let videoUrl = null
+  if (body.videoUrl != null && body.videoUrl !== '') {
+    videoUrl = normalizeKycMediaUrl(body.videoUrl)
+    if (!videoUrl) return kycError(res, 'Invalid KYC video URL', 'INVALID_KYC_VIDEO')
+  }
 
-  // --- everything required must now be on file (new or existing) ---
+  // --- Only the Aadhaar card is mandatory; everything else (PAN, DL, selfie, video,
+  //     work details) is optional and stored when provided. ---
   const missing = []
   if (!(set['labourProfile.aadhaarMasked'] || lp.aadhaarMasked)) missing.push('Aadhaar number')
-  if (!(set['labourProfile.panMasked'] || lp.panMasked)) missing.push('PAN number')
-  if (!(set['labourProfile.dlNumberMasked'] || lp.dlNumberMasked)) missing.push('driving licence number')
-  if (!dlExpiry) missing.push('driving licence expiry')
   for (const [field, label] of KYC_DOC_REQUIRED) if (!docs[field]) missing.push(label)
-  if (details.experienceYears == null) missing.push('experience')
-  for (const [field, label] of [
-    ['serviceCity', 'service city'],
-    ['servicePincode', 'pincode'],
-    ['serviceAddress', 'service address'],
-    ['emergencyContactName', 'emergency contact name'],
-    ['emergencyContactPhone', 'emergency contact number'],
-  ]) {
-    if (!details[field]) missing.push(label)
-  }
   if (missing.length) {
     return kycError(res, `Please complete: ${missing.join(', ')}`, 'ONBOARDING_INCOMPLETE')
   }
@@ -402,8 +391,10 @@ export const submitLabourKycDocuments = asyncHandler(async (req, res) => {
   }
   set['labourProfile.onboarding.submittedAt'] = now
   set['labourProfile.kycStatus'] = KYC_STATUS.PENDING
-  set['labourProfile.kycVideoUrl'] = videoUrl
-  set['labourProfile.kycVideoMeta'] = sanitizeKycVideoMeta(body.videoMeta)
+  if (videoUrl) {
+    set['labourProfile.kycVideoUrl'] = videoUrl
+    set['labourProfile.kycVideoMeta'] = sanitizeKycVideoMeta(body.videoMeta)
+  }
   set['labourProfile.kycSubmittedAt'] = now
 
   req.user = await User.findByIdAndUpdate(
@@ -421,7 +412,7 @@ export const submitLabourKycDocuments = asyncHandler(async (req, res) => {
   }).catch(err => console.error('Push notify (KYC submitted) failed:', err))
 
   return sendSuccess(res, {
-    message: 'Onboarding submitted — an admin will verify your Aadhaar, PAN, driving licence and photos shortly.',
+    message: 'Onboarding submitted — an admin will verify your Aadhaar (and any other documents you added) shortly.',
     data: { user: req.user.toSafeObject() },
   })
 })
@@ -444,9 +435,9 @@ export const reviewLabourKyc = asyncHandler(async (req, res) => {
   user.labourProfile = user.labourProfile || {}
 
   if (decision === 'approved') {
-    if (!user.labourProfile.kycSubmittedAt || !labourHasKycVideo(user.labourProfile)) {
+    if (!user.labourProfile.kycSubmittedAt) {
       return sendError(res, {
-        message: 'This mechanic has not submitted a KYC video yet',
+        message: 'This mechanic has not submitted their KYC yet',
         statusCode: HTTP_STATUS.BAD_REQUEST,
         code: 'NO_KYC_SUBMISSION',
       })

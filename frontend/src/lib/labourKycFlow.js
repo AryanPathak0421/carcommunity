@@ -12,11 +12,8 @@ export const KYC_WORKFLOW = [
 export const KYC_WORKFLOW_RESUBMIT = KYC_WORKFLOW
 
 export function hasKycDetailsOnFile(labourProfile) {
-  return (
-    Boolean(labourProfile?.aadhaarMasked?.trim()) &&
-    Boolean(labourProfile?.panMasked?.trim()) &&
-    Boolean(labourProfile?.dlNumberMasked?.trim())
-  )
+  // Aadhaar is the only mandatory identity document.
+  return Boolean(labourProfile?.aadhaarMasked?.trim())
 }
 
 export function getKycUiState(labourProfile) {

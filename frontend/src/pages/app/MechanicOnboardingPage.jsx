@@ -237,45 +237,39 @@ export function MechanicOnboardingPage() {
 
   const errors = useMemo(() => {
     const e = {}
-    const years = Number(form.experienceYears)
-    if (form.experienceYears === '' || !Number.isInteger(years) || years < 0 || years > 60) {
-      e.experienceYears = 'Enter your experience in whole years (0–60)'
-    }
-    if (!form.serviceCity.trim()) e.serviceCity = 'Enter the city you work in'
-    if (!isValidPincode(form.servicePincode)) e.servicePincode = 'Enter a valid 6-digit pincode'
-    if (form.serviceAddress.trim().length < 10) e.serviceAddress = 'Enter your workshop or home address'
-    if (!form.emergencyContactName.trim()) e.emergencyContactName = 'Enter a contact name'
-    if (!isValidMobile(form.emergencyContactPhone)) {
-      e.emergencyContactPhone = 'Enter a valid 10-digit mobile number'
-    } else if (form.emergencyContactPhone === user?.phone) {
-      e.emergencyContactPhone = 'Must be different from your own number'
-    }
-    if (form.ownVehicleType !== 'none' && !isValidVehicleReg(alnumUpper(form.ownVehicleRegNo, 11))) {
-      e.ownVehicleRegNo = 'Enter your vehicle registration number'
-    }
 
+    // Only the Aadhaar card is mandatory: a valid number + front and back photos.
     if (form.aadhaar ? !isValidAadhaar(form.aadhaar) : !profile?.aadhaarMasked) {
       e.aadhaar = form.aadhaar ? 'Enter a valid 12-digit Aadhaar number' : 'Aadhaar number is required'
     }
-    if (form.pan ? !isValidPan(form.pan) : !profile?.panMasked) {
-      e.pan = form.pan ? 'Enter a valid PAN (e.g. ABCDE1234F)' : 'PAN number is required'
+    if (!hasDoc('aadhaarFrontUrl')) e.aadhaarFrontUrl = 'Aadhaar front photo is required'
+    if (!hasDoc('aadhaarBackUrl')) e.aadhaarBackUrl = 'Aadhaar back photo is required'
+
+    // Everything below is optional — only flagged when the mechanic actually filled it in.
+    const years = Number(form.experienceYears)
+    if (form.experienceYears !== '' && (!Number.isInteger(years) || years < 0 || years > 60)) {
+      e.experienceYears = 'Enter your experience in whole years (0–60)'
     }
-    if (form.drivingLicence ? !isValidDrivingLicence(form.drivingLicence) : !profile?.dlNumberMasked) {
-      e.drivingLicence = form.drivingLicence
-        ? 'Enter a valid licence number (e.g. MH1420110062821)'
-        : 'Driving licence number is required'
+    if (form.servicePincode && !isValidPincode(form.servicePincode)) {
+      e.servicePincode = 'Enter a valid 6-digit pincode'
     }
-    if (!isFutureDate(form.drivingLicenceExpiry)) e.drivingLicenceExpiry = 'Enter a licence expiry date in the future'
-    for (const [key, label] of [
-      ['aadhaarFrontUrl', 'Aadhaar front'],
-      ['aadhaarBackUrl', 'Aadhaar back'],
-      ['panImageUrl', 'PAN card'],
-      ['dlFrontUrl', 'Driving licence'],
-    ]) {
-      if (!hasDoc(key)) e[key] = `${label} photo is required`
+    if (form.emergencyContactPhone) {
+      if (!isValidMobile(form.emergencyContactPhone)) {
+        e.emergencyContactPhone = 'Enter a valid 10-digit mobile number'
+      } else if (form.emergencyContactPhone === user?.phone) {
+        e.emergencyContactPhone = 'Must be different from your own number'
+      }
     }
-    if (!hasDoc('selfieUrl')) e.selfieUrl = 'A selfie is required'
-    if (!videoFile && !videoPreviewUrl) e.video = 'Record the KYC video'
+    if (form.ownVehicleType !== 'none' && form.ownVehicleRegNo && !isValidVehicleReg(alnumUpper(form.ownVehicleRegNo, 11))) {
+      e.ownVehicleRegNo = 'Enter a valid vehicle registration number'
+    }
+    if (form.pan && !isValidPan(form.pan)) e.pan = 'Enter a valid PAN (e.g. ABCDE1234F)'
+    if (form.drivingLicence && !isValidDrivingLicence(form.drivingLicence)) {
+      e.drivingLicence = 'Enter a valid licence number (e.g. MH1420110062821)'
+    }
+    if (form.drivingLicenceExpiry && !isFutureDate(form.drivingLicenceExpiry)) {
+      e.drivingLicenceExpiry = 'Enter a licence expiry date in the future'
+    }
     return e
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, docs, uploaded, profile, user?.phone, videoFile, videoPreviewUrl])
@@ -318,37 +312,48 @@ export function MechanicOnboardingPage() {
     }
     setBusy(true)
     try {
-      let file = videoFile
-      if (!file && videoPreviewUrl) {
-        const blob = await (await fetch(videoPreviewUrl)).blob()
-        const type = (blob.type || 'video/webm').split(';')[0]
-        file = new File([blob], `kyc-video-${Date.now()}.${type.includes('mp4') ? 'mp4' : 'webm'}`, { type })
+      // Video is optional — only upload it when the mechanic actually recorded one.
+      let videoUrl = null
+      let videoMeta
+      if (videoFile || videoPreviewUrl) {
+        let file = videoFile
+        if (!file && videoPreviewUrl) {
+          const blob = await (await fetch(videoPreviewUrl)).blob()
+          const type = (blob.type || 'video/webm').split(';')[0]
+          file = new File([blob], `kyc-video-${Date.now()}.${type.includes('mp4') ? 'mp4' : 'webm'}`, { type })
+        }
+        const uploadedVideo = await uploadMedia(file, UPLOAD_FOLDERS.KYC_VIDEOS)
+        videoUrl = assetUrlFromUpload(uploadedVideo)
+        if (!videoUrl) throw new ApiError('Video upload failed — no URL returned')
+        videoMeta = uploadedVideo.data?.asset
       }
-      const uploadedVideo = await uploadMedia(file, UPLOAD_FOLDERS.KYC_VIDEOS)
-      const videoUrl = assetUrlFromUpload(uploadedVideo)
-      if (!videoUrl) throw new ApiError('Video upload failed — no URL returned')
+
+      // Only the Aadhaar card is mandatory — send optional work details only when filled in.
+      const onboarding = {
+        ownVehicleType: form.ownVehicleType,
+        ownVehicleRegNo: form.ownVehicleType === 'none' ? '' : alnumUpper(form.ownVehicleRegNo, 11),
+      }
+      if (form.experienceYears !== '') onboarding.experienceYears = Number(form.experienceYears)
+      if (form.workshopName.trim()) onboarding.workshopName = form.workshopName.trim()
+      if (form.serviceCity.trim()) onboarding.serviceCity = form.serviceCity.trim()
+      if (form.servicePincode) onboarding.servicePincode = form.servicePincode
+      if (form.serviceAddress.trim()) onboarding.serviceAddress = form.serviceAddress.trim()
+      if (form.emergencyContactName.trim()) onboarding.emergencyContactName = form.emergencyContactName.trim()
+      if (form.emergencyContactPhone) onboarding.emergencyContactPhone = form.emergencyContactPhone
 
       const payload = {
-        videoUrl,
-        videoMeta: uploadedVideo.data?.asset,
-        onboarding: {
-          experienceYears: Number(form.experienceYears),
-          workshopName: form.workshopName.trim(),
-          serviceCity: form.serviceCity.trim(),
-          servicePincode: form.servicePincode,
-          serviceAddress: form.serviceAddress.trim(),
-          emergencyContactName: form.emergencyContactName.trim(),
-          emergencyContactPhone: form.emergencyContactPhone,
-          ownVehicleType: form.ownVehicleType,
-          ownVehicleRegNo: form.ownVehicleType === 'none' ? '' : alnumUpper(form.ownVehicleRegNo, 11),
-        },
-        drivingLicenceExpiry: form.drivingLicenceExpiry,
+        onboarding,
         docs: Object.fromEntries(
           Object.entries(docs)
             .filter(([, v]) => v?.url)
             .map(([k, v]) => [k, v.url]),
         ),
       }
+      if (videoUrl) {
+        payload.videoUrl = videoUrl
+        payload.videoMeta = videoMeta
+      }
+      if (form.drivingLicenceExpiry) payload.drivingLicenceExpiry = form.drivingLicenceExpiry
       if (form.aadhaar) payload.aadhaar = form.aadhaar
       if (form.pan) payload.pan = form.pan
       if (form.drivingLicence) payload.drivingLicence = form.drivingLicence
@@ -413,7 +418,7 @@ export function MechanicOnboardingPage() {
               {step.id === 'work' ? (
                 <>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field id="exp" label="Experience (years)" error={show('experienceYears')}>
+                    <Field id="exp" label="Experience (years)" optional error={show('experienceYears')}>
                       <input id="exp" inputMode="numeric" className={inputClass} placeholder="e.g. 5" value={form.experienceYears}
                         onChange={(e) => setForm((f) => ({ ...f, experienceYears: digitsOnly(e.target.value, 2) }))} />
                     </Field>
@@ -422,15 +427,15 @@ export function MechanicOnboardingPage() {
                     </Field>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field id="city" label="City" error={show('serviceCity')}>
+                    <Field id="city" label="City" optional error={show('serviceCity')}>
                       <input id="city" className={inputClass} placeholder="City" maxLength={80} value={form.serviceCity} onChange={set('serviceCity')} />
                     </Field>
-                    <Field id="pin" label="Pincode" error={show('servicePincode')}>
+                    <Field id="pin" label="Pincode" optional error={show('servicePincode')}>
                       <input id="pin" inputMode="numeric" className={inputClass} placeholder="6 digits" value={form.servicePincode}
                         onChange={(e) => setForm((f) => ({ ...f, servicePincode: digitsOnly(e.target.value, 6) }))} />
                     </Field>
                   </div>
-                  <Field id="addr" label="Workshop / service address" error={show('serviceAddress')}>
+                  <Field id="addr" label="Workshop / service address" optional error={show('serviceAddress')}>
                     <textarea id="addr" rows={3} maxLength={300} className={`${inputClass} resize-none`} placeholder="House / shop no., street, area" value={form.serviceAddress} onChange={set('serviceAddress')} />
                   </Field>
 
@@ -447,7 +452,7 @@ export function MechanicOnboardingPage() {
                     </div>
                     {form.ownVehicleType !== 'none' ? (
                       <div className="mt-3">
-                        <Field id="reg" label="Vehicle registration number" error={show('ownVehicleRegNo')}>
+                        <Field id="reg" label="Vehicle registration number" optional error={show('ownVehicleRegNo')}>
                           <input id="reg" className={`${inputClass} uppercase tracking-wider`} placeholder="MH12AB1234" value={form.ownVehicleRegNo}
                             onChange={(e) => setForm((f) => ({ ...f, ownVehicleRegNo: alnumUpper(e.target.value, 11) }))} />
                         </Field>
@@ -456,12 +461,12 @@ export function MechanicOnboardingPage() {
                   </div>
 
                   <div className="rounded-2xl bg-slate-50 p-3.5">
-                    <p className="mb-3 text-[12px] font-extrabold text-navy">Emergency contact</p>
+                    <p className="mb-3 text-[12px] font-extrabold text-navy">Emergency contact <span className="font-medium text-slate-400">(optional)</span></p>
                     <div className="space-y-3">
-                      <Field id="ecn" label="Contact name" error={show('emergencyContactName')}>
+                      <Field id="ecn" label="Contact name" optional error={show('emergencyContactName')}>
                         <input id="ecn" className={inputClass} placeholder="Family member or friend" maxLength={80} value={form.emergencyContactName} onChange={set('emergencyContactName')} />
                       </Field>
-                      <Field id="ecp" label="Contact mobile number" error={show('emergencyContactPhone')}>
+                      <Field id="ecp" label="Contact mobile number" optional error={show('emergencyContactPhone')}>
                         <input id="ecp" type="tel" inputMode="numeric" className={inputClass} placeholder="10-digit number" value={form.emergencyContactPhone}
                           onChange={(e) => setForm((f) => ({ ...f, emergencyContactPhone: digitsOnly(e.target.value, 10) }))} />
                       </Field>
@@ -473,7 +478,8 @@ export function MechanicOnboardingPage() {
               {step.id === 'identity' ? (
                 <>
                   <section className="space-y-3 rounded-2xl border border-slate-200 p-3.5">
-                    <h2 className="text-[13px] font-black text-navy">Aadhaar card</h2>
+                    <h2 className="text-[13px] font-black text-navy">Aadhaar card <span className="text-rose-500">(required)</span></h2>
+                    <p className="-mt-1 text-[11px] font-medium text-slate-500">Only your Aadhaar is mandatory. PAN, driving licence, selfie and video below are optional.</p>
                     <Field id="aadhaar" label="Aadhaar number" error={show('aadhaar')}
                       hint={profile?.aadhaarMasked ? `On file: ${profile.aadhaarMasked} — enter again only to change` : undefined}>
                       <input id="aadhaar" inputMode="numeric" autoComplete="off" className={`${inputClass} font-mono tracking-[0.18em]`} placeholder="XXXX XXXX XXXX" value={form.aadhaar}
@@ -486,27 +492,27 @@ export function MechanicOnboardingPage() {
                   </section>
 
                   <section className="space-y-3 rounded-2xl border border-slate-200 p-3.5">
-                    <h2 className="text-[13px] font-black text-navy">PAN card</h2>
-                    <Field id="pan" label="PAN number" error={show('pan')}
+                    <h2 className="text-[13px] font-black text-navy">PAN card <span className="font-medium text-slate-400">(optional)</span></h2>
+                    <Field id="pan" label="PAN number" optional error={show('pan')}
                       hint={profile?.panMasked ? `On file: ${profile.panMasked} — enter again only to change` : undefined}>
                       <input id="pan" autoComplete="off" className={`${inputClass} font-mono uppercase tracking-[0.15em]`} placeholder="ABCDE1234F" value={form.pan}
                         onChange={(e) => setForm((f) => ({ ...f, pan: alnumUpper(e.target.value, 10) }))} />
                     </Field>
-                    <PhotoUpload label="PAN card photo" hint="Front of the card" state={docState('panImageUrl')} onFile={(f) => handleDocFile('panImageUrl', f)} />
+                    <PhotoUpload label="PAN card photo (optional)" hint="Front of the card" state={docState('panImageUrl')} onFile={(f) => handleDocFile('panImageUrl', f)} />
                     {show('panImageUrl') ? <p className="text-[11px] font-semibold text-rose-600">{show('panImageUrl')}</p> : null}
                   </section>
 
                   <section className="space-y-3 rounded-2xl border border-slate-200 p-3.5">
-                    <h2 className="text-[13px] font-black text-navy">Driving licence</h2>
-                    <Field id="dl" label="Licence number" error={show('drivingLicence')}
+                    <h2 className="text-[13px] font-black text-navy">Driving licence <span className="font-medium text-slate-400">(optional)</span></h2>
+                    <Field id="dl" label="Licence number" optional error={show('drivingLicence')}
                       hint={profile?.dlNumberMasked ? `On file: ${profile.dlNumberMasked} — enter again only to change` : 'State code + RTO + year + serial, e.g. MH1420110062821'}>
                       <input id="dl" autoComplete="off" className={`${inputClass} font-mono uppercase tracking-[0.1em]`} placeholder="MH1420110062821" value={form.drivingLicence}
                         onChange={(e) => setForm((f) => ({ ...f, drivingLicence: alnumUpper(e.target.value, 15) }))} />
                     </Field>
-                    <Field id="dlx" label="Valid until" error={show('drivingLicenceExpiry')}>
+                    <Field id="dlx" label="Valid until" optional error={show('drivingLicenceExpiry')}>
                       <input id="dlx" type="date" className={inputClass} value={form.drivingLicenceExpiry} onChange={set('drivingLicenceExpiry')} />
                     </Field>
-                    <PhotoUpload label="Licence front" hint="Photo with your picture visible" state={docState('dlFrontUrl')} onFile={(f) => handleDocFile('dlFrontUrl', f)} />
+                    <PhotoUpload label="Licence front (optional)" hint="Photo with your picture visible" state={docState('dlFrontUrl')} onFile={(f) => handleDocFile('dlFrontUrl', f)} />
                     {show('dlFrontUrl') ? <p className="text-[11px] font-semibold text-rose-600">{show('dlFrontUrl')}</p> : null}
                     <PhotoUpload label="Licence back" hint="Optional" state={docState('dlBackUrl')} onFile={(f) => handleDocFile('dlBackUrl', f)} />
                   </section>
@@ -516,14 +522,14 @@ export function MechanicOnboardingPage() {
               {step.id === 'photo' ? (
                 <>
                   <section className="space-y-2">
-                    <h2 className="text-[13px] font-black text-navy">Your selfie</h2>
+                    <h2 className="text-[13px] font-black text-navy">Your selfie <span className="font-medium text-slate-400">(optional)</span></h2>
                     <p className="text-[12px] font-medium text-slate-500">A clear, front-facing photo. We match it with your ID photos.</p>
-                    <PhotoUpload label="Selfie" hint="Face clearly visible, good light" capture="user" state={docState('selfieUrl')}
+                    <PhotoUpload label="Selfie (optional)" hint="Face clearly visible, good light" capture="user" state={docState('selfieUrl')}
                       onFile={(f) => handleDocFile('selfieUrl', f, 'selfie')} />
                     {show('selfieUrl') ? <p className="text-[11px] font-semibold text-rose-600">{show('selfieUrl')}</p> : null}
                   </section>
                   <section className="space-y-2">
-                    <h2 className="text-[13px] font-black text-navy">Live document video</h2>
+                    <h2 className="text-[13px] font-black text-navy">Live document video <span className="font-medium text-slate-400">(optional)</span></h2>
                     <p className="text-[12px] font-medium text-slate-500">
                       Record one short video showing the front and back of your Aadhaar, PAN and driving licence, then say your name.
                     </p>
@@ -555,16 +561,17 @@ export function MechanicOnboardingPage() {
                 <>
                   <ul className="divide-y divide-slate-100 rounded-2xl border border-slate-200 text-[13px]">
                     {[
-                      ['Experience', `${form.experienceYears} years${form.workshopName ? ` · ${form.workshopName}` : ''}`],
-                      ['Service area', `${form.serviceCity} ${form.servicePincode}`],
-                      ['Travel vehicle', form.ownVehicleType === 'none' ? 'None' : `${form.ownVehicleType} · ${form.ownVehicleRegNo}`],
-                      ['Emergency contact', `${form.emergencyContactName} · ${form.emergencyContactPhone}`],
-                      ['Aadhaar', form.aadhaar ? `XXXX XXXX ${form.aadhaar.slice(-4)}` : profile?.aadhaarMasked],
-                      ['PAN', form.pan ? `${form.pan.slice(0, 5)} XXXX ${form.pan.slice(-1)}` : profile?.panMasked],
-                      ['Driving licence', form.drivingLicence ? `${form.drivingLicence.slice(0, 4)} XXXXXXX ${form.drivingLicence.slice(-4)}` : profile?.dlNumberMasked],
-                      ['Licence valid until', form.drivingLicenceExpiry],
-                      ['Photos', `${['aadhaarFrontUrl', 'aadhaarBackUrl', 'panImageUrl', 'dlFrontUrl', 'selfieUrl'].filter(hasDoc).length} of 5 required uploaded`],
-                      ['KYC video', videoFile || videoPreviewUrl ? 'Recorded' : 'Missing'],
+                      ['Experience', form.experienceYears ? `${form.experienceYears} years${form.workshopName ? ` · ${form.workshopName}` : ''}` : '—'],
+                      ['Service area', (form.serviceCity || form.servicePincode) ? `${form.serviceCity} ${form.servicePincode}`.trim() : '—'],
+                      ['Travel vehicle', form.ownVehicleType === 'none' ? 'None' : `${form.ownVehicleType} · ${form.ownVehicleRegNo || '—'}`],
+                      ['Emergency contact', (form.emergencyContactName || form.emergencyContactPhone) ? `${form.emergencyContactName} · ${form.emergencyContactPhone}`.trim() : '—'],
+                      ['Aadhaar (required)', form.aadhaar ? `XXXX XXXX ${form.aadhaar.slice(-4)}` : (profile?.aadhaarMasked || '—')],
+                      ['PAN', form.pan ? `${form.pan.slice(0, 5)} XXXX ${form.pan.slice(-1)}` : (profile?.panMasked || '—')],
+                      ['Driving licence', form.drivingLicence ? `${form.drivingLicence.slice(0, 4)} XXXXXXX ${form.drivingLicence.slice(-4)}` : (profile?.dlNumberMasked || '—')],
+                      ['Licence valid until', form.drivingLicenceExpiry || '—'],
+                      ['Aadhaar photos (required)', `${['aadhaarFrontUrl', 'aadhaarBackUrl'].filter(hasDoc).length} of 2 uploaded`],
+                      ['Other documents', `${['panImageUrl', 'dlFrontUrl', 'selfieUrl'].filter(hasDoc).length} uploaded (optional)`],
+                      ['KYC video', videoFile || videoPreviewUrl ? 'Recorded' : 'Not added (optional)'],
                     ].map(([k, v]) => (
                       <li key={k} className="flex justify-between gap-3 px-3.5 py-2.5">
                         <span className="font-semibold text-slate-500">{k}</span>

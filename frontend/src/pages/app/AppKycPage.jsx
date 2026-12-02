@@ -152,7 +152,7 @@ export function AppKycPage() {
           <p className="mt-1 text-xs leading-relaxed text-slate-600">
             {isResubmit
               ? 'Details you already gave are saved — update what was flagged, add a new video and submit again.'
-              : 'You will need your Aadhaar, PAN and driving licence (number and photo), a selfie, work details, an emergency contact and a short live video. It takes about 5 minutes.'}
+              : 'You will need your Aadhaar (number + front & back photo). PAN, driving licence, a selfie, work details and a short video are optional. It takes about 2 minutes.'}
           </p>
           <AppPrimaryButton as={Link} to="/mechanic/onboarding" className="mt-4 w-full py-3.5 text-sm">
             <ShieldCheck className="h-4 w-4" aria-hidden />
